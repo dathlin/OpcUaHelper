@@ -126,6 +126,8 @@
       <SubType>Component</SubType>
     </Compile>
     <Compile Include="OpcUaClient.cs" />
+    <Compile Include="OpcUaClient.Lifetime.cs" />
+    <Compile Include="OpcUaClient.Subscriptions.cs" />
     <Compile Include="OpcUaStatusEventArgs.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="FormUtils.cs" />

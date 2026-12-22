@@ -11,7 +11,7 @@ namespace OpcUaHelper
 	/// <summary>
 	/// 一个二次封装了的OPC UA库，支持从opc ua服务器读写节点数据，批量读写，订阅，批量订阅，历史数据读取，方法调用操作。
 	/// </summary>
-	public class OpcUaClient
+	public partial class OpcUaClient
 	{
 		#region Constructors
 
@@ -20,8 +20,6 @@ namespace OpcUaHelper
 		/// </summary>
 		public OpcUaClient( )
 		{
-			dic_subscriptions = new Dictionary<string, Subscription>( );
-
 			var certificateValidator = new CertificateValidator( );
 			certificateValidator.CertificateValidation += ( sender, eventArgs ) =>
 			{
@@ -108,91 +106,6 @@ namespace OpcUaHelper
 
 		#endregion Constructor
 
-		#region Connect And Disconnect
-
-		/// <summary>
-		/// connect to server
-		/// </summary>
-		/// <param name="serverUrl">remote url</param>
-		public async Task ConnectServer( string serverUrl )
-		{
-			m_session = await Connect( serverUrl );
-		}
-
-		/// <summary>
-		/// Creates a new session.
-		/// </summary>
-		/// <returns>The new session object.</returns>
-		private async Task<ISession> Connect( string serverUrl )
-		{
-			// disconnect from existing session.
-			Disconnect( );
-
-			if (m_configuration == null)
-			{
-				throw new ArgumentNullException( "_configuration" );
-			}
-
-			// select the best endpoint.
-			EndpointDescription endpointDescription = CoreClientUtils.SelectEndpoint( serverUrl, UseSecurity );
-			EndpointConfiguration endpointConfiguration = EndpointConfiguration.Create( m_configuration );
-
-			ConfiguredEndpoint endpoint = new ConfiguredEndpoint( null, endpointDescription, endpointConfiguration );
-
-			m_session = await Opc.Ua.Client.Session.Create(
-				m_configuration,
-				endpoint,
-				false,
-				false,
-				(string.IsNullOrEmpty( OpcUaName )) ? m_configuration.ApplicationName : OpcUaName,
-				60000,
-				UserIdentity,
-				new string[] { } );
-
-			// set up keep alive callback.
-			m_session.KeepAlive += new KeepAliveEventHandler( Session_KeepAlive );
-
-			// update the client status
-			m_IsConnected = true;
-
-			// raise an event.
-			DoConnectComplete( null );
-
-			// return the new session.
-			return m_session;
-		}
-
-		/// <summary>
-		/// Disconnects from the server.
-		/// </summary>
-		public void Disconnect( )
-		{
-			UpdateStatus( false, DateTime.UtcNow, "Disconnected" );
-
-			// stop any reconnect operation.
-			if (m_reConnectHandler != null)
-			{
-				m_reConnectHandler.Dispose( );
-				m_reConnectHandler = null;
-			}
-
-			// disconnect any existing session.
-			if (m_session != null)
-			{
-				m_session.Close( 3000 );
-				m_session.Dispose( );
-				m_session = null;
-			}
-
-			// update the client status
-			m_IsConnected = false;
-
-			// raise an event.
-			DoConnectComplete( null );
-		}
-
-		#endregion Connect And Disconnect
-
 		#region Event Handlers
 
 		/// <summary>
@@ -210,87 +123,6 @@ namespace OpcUaHelper
 				Time = time.ToLocalTime( ),
 				Text = String.Format( status, args ),
 			} );
-		}
-
-		/// <summary>
-		/// Handles a keep alive event from a session.
-		/// </summary>
-		private void Session_KeepAlive( ISession session, KeepAliveEventArgs e )
-		{
-			try
-			{
-				// check for events from discarded sessions.
-				if (!Object.ReferenceEquals( session, m_session ))
-				{
-					return;
-				}
-
-				// start reconnect sequence on communication error.
-				if (ServiceResult.IsBad( e.Status ))
-				{
-					if (m_reconnectPeriod <= 0)
-					{
-						UpdateStatus( true, e.CurrentTime, "Communication Error ({0})", e.Status );
-						return;
-					}
-
-					UpdateStatus( true, e.CurrentTime, "Reconnecting in {0}s", m_reconnectPeriod );
-
-					if (m_reConnectHandler == null)
-					{
-						m_ReconnectStarting?.Invoke( this, e );
-
-						m_reConnectHandler = new SessionReconnectHandler( );
-						m_reConnectHandler.BeginReconnect( m_session, m_reconnectPeriod * 1000, Server_ReconnectComplete );
-					}
-
-					return;
-				}
-
-				// update status.
-				UpdateStatus( false, e.CurrentTime, "Connected [{0}]", session.Endpoint.EndpointUrl );
-
-				// raise any additional notifications.
-				m_KeepAliveComplete?.Invoke( this, e );
-			}
-			catch (Exception exception)
-			{
-#if !NETSTANDARD2_0 && !NETSTANDARD2_1
-				ClientUtils.HandleException( OpcUaName, exception );
-#else
-				throw;
-#endif
-			}
-		}
-
-		/// <summary>
-		/// Handles a reconnect event complete from the reconnect handler.
-		/// </summary>
-		private void Server_ReconnectComplete( object sender, EventArgs e )
-		{
-			try
-			{
-				// ignore callbacks from discarded objects.
-				if (!Object.ReferenceEquals( sender, m_reConnectHandler ))
-				{
-					return;
-				}
-
-				m_session = m_reConnectHandler.Session;
-				m_reConnectHandler.Dispose( );
-				m_reConnectHandler = null;
-
-				// raise any additional notifications.
-				m_ReconnectComplete?.Invoke( this, e );
-			}
-			catch (Exception exception)
-			{
-#if !NETSTANDARD2_0 && !NETSTANDARD2_1
-				ClientUtils.HandleException( OpcUaName, exception );
-#else
-				throw;
-#endif
-			}
 		}
 
 		#endregion Event Handlers
@@ -344,7 +176,7 @@ namespace OpcUaHelper
 		/// </summary>
 		public bool Connected
 		{
-			get { return m_IsConnected; }
+			get { return m_session != null; }
 		}
 
 		/// <summary>
@@ -899,118 +731,6 @@ namespace OpcUaHelper
 
 		#endregion Test Function
 
-		#region Monitor Support
-
-		/// <summary>
-		/// 新增一个订阅，需要指定订阅的关键字，订阅的tag名，以及回调方法
-		/// </summary>
-		/// <param name="key">关键字</param>
-		/// <param name="tag">tag</param>
-		/// <param name="callback">回调方法</param>
-		public void AddSubscription( string key, string tag, Action<string, MonitoredItem, MonitoredItemNotificationEventArgs> callback )
-		{
-			AddSubscription( key, new string[] { tag }, callback );
-		}
-
-		/// <inheritdoc cref="AddSubscription(string, string[], Action{string, MonitoredItem, MonitoredItemNotificationEventArgs}, Action{Subscription})"/>
-		public void AddSubscription( string key, string[] tags, Action<string, MonitoredItem, MonitoredItemNotificationEventArgs> callback )
-		{
-			AddSubscription( key, tags, callback, null );
-		}
-
-		/// <summary>
-		/// 新增一批订阅，需要指定订阅的关键字，订阅的tag名数组，以及回调方法
-		/// </summary>
-		/// <param name="key">关键字</param>
-		/// <param name="tags">节点名称数组</param>
-		/// <param name="callback">回调方法</param>
-		/// <param name="subAction">关于订阅参数的自定义的设置</param>
-		public void AddSubscription( string key, string[] tags, Action<string, MonitoredItem, MonitoredItemNotificationEventArgs> callback, Action<Subscription> subAction )
-		{
-			Subscription m_subscription = new Subscription( m_session.DefaultSubscription );
-			m_subscription.PublishingEnabled = true;
-			m_subscription.PublishingInterval = 0;
-			m_subscription.KeepAliveCount = ushort.MaxValue;
-			m_subscription.LifetimeCount = 2400;
-			m_subscription.MaxNotificationsPerPublish = ushort.MaxValue;
-			m_subscription.Priority = 100;
-			m_subscription.DisplayName = key;
-			subAction?.Invoke( m_subscription );
-
-			for (int i = 0; i < tags.Length; i++)
-			{
-				var item = new MonitoredItem
-				{
-					StartNodeId = new NodeId( tags[i] ),
-					AttributeId = Attributes.Value,
-					DisplayName = tags[i],
-					SamplingInterval = 100,
-				};
-				item.Notification += ( MonitoredItem monitoredItem, MonitoredItemNotificationEventArgs args ) =>
-				{
-					callback?.Invoke( key, monitoredItem, args );
-				};
-				m_subscription.AddItem( item );
-			}
-
-			m_session.AddSubscription( m_subscription );
-			m_subscription.Create( );
-
-			lock (dic_subscriptions)
-			{
-				if (dic_subscriptions.ContainsKey( key ))
-				{
-					// remove
-					dic_subscriptions[key].Delete( true );
-					m_session.RemoveSubscription( dic_subscriptions[key] );
-					dic_subscriptions[key].Dispose( );
-					dic_subscriptions[key] = m_subscription;
-				}
-				else
-				{
-					dic_subscriptions.Add( key, m_subscription );
-				}
-			}
-		}
-
-		/// <summary>
-		/// 移除订阅消息，如果该订阅消息是批量的，也直接移除
-		/// </summary>
-		/// <param name="key">订阅关键值</param>
-		public void RemoveSubscription( string key )
-		{
-			lock (dic_subscriptions)
-			{
-				if (dic_subscriptions.ContainsKey( key ))
-				{
-					// remove
-					dic_subscriptions[key].Delete( true );
-					m_session.RemoveSubscription( dic_subscriptions[key] );
-					dic_subscriptions[key].Dispose( );
-					dic_subscriptions.Remove( key );
-				}
-			}
-		}
-
-		/// <summary>
-		/// 移除所有的订阅消息
-		/// </summary>
-		public void RemoveAllSubscription( )
-		{
-			lock (dic_subscriptions)
-			{
-				foreach (var item in dic_subscriptions)
-				{
-					item.Value.Delete( true );
-					m_session.RemoveSubscription( item.Value );
-					item.Value.Dispose( );
-				}
-				dic_subscriptions.Clear( );
-			}
-		}
-
-		#endregion Monitor Support
-
 		#region ReadHistory Support
 
 		/// <summary>
@@ -1443,20 +1163,16 @@ namespace OpcUaHelper
 
 		#region Private Fields
 
-		private ApplicationConfiguration m_configuration;
-		private ISession m_session;
-		private bool m_IsConnected;                       //是否已经连接过
-		private int m_reconnectPeriod = 10;               // 重连状态
+		private readonly ApplicationConfiguration m_configuration;
+		private volatile int m_reconnectPeriod = 10;               // 重连状态
 		private bool m_useSecurity;
 
-		private SessionReconnectHandler m_reConnectHandler;
 		private EventHandler m_ReconnectComplete;
 		private EventHandler m_ReconnectStarting;
 		private EventHandler m_KeepAliveComplete;
 		private EventHandler m_ConnectComplete;
 		private EventHandler<OpcUaStatusEventArgs> m_OpcStatusChange;
 
-		private Dictionary<string, Subscription> dic_subscriptions;        // 系统所有的节点信息
 
 		#endregion Private Fields
 	}
