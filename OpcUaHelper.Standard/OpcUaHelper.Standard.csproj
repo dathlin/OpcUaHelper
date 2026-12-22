@@ -11,6 +11,8 @@
   <ItemGroup>
     <Compile Include="..\OpcUaHelper\FormUtils.cs" Link="FormUtils.cs" />
     <Compile Include="..\OpcUaHelper\OpcUaClient.cs" Link="OpcUaClient.cs" />
+    <Compile Include="..\OpcUaHelper\OpcUaClient.Lifetime.cs" Link="OpcUaClient.Lifetime.cs" />
+    <Compile Include="..\OpcUaHelper\OpcUaClient.Subscriptions.cs" Link="OpcUaClient.Subscriptions.cs" />
     <Compile Include="..\OpcUaHelper\OpcUaStatusEventArgs.cs" Link="OpcUaStatusEventArgs.cs" />
   </ItemGroup>
 
